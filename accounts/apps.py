@@ -2,17 +2,14 @@ import logging
 
 from django.apps import AppConfig
 
+from .middleware import client_ip as _client_ip
+
 logger = logging.getLogger('rise.auth')
 
 
-def _client_ip(request):
-    """Best-effort client IP for audit log entries."""
-    if request is None:
-        return '-'
-    forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
-    if forwarded:
-        return forwarded.split(',')[0].strip()
-    return request.META.get('REMOTE_ADDR', '-')
+def _audit_ip(request):
+    """Client IP for audit logs, using the same trusted-proxy rule as throttling."""
+    return _client_ip(request) if request is not None else '-'
 
 
 class AccountsConfig(AppConfig):
@@ -32,7 +29,7 @@ class AccountsConfig(AppConfig):
                 'login.success user=%s role=%s ip=%s',
                 user.get_username(),
                 getattr(user, 'role', '-'),
-                _client_ip(request),
+                _audit_ip(request),
             )
 
         @receiver(user_login_failed)
@@ -40,7 +37,7 @@ class AccountsConfig(AppConfig):
             logger.warning(
                 'login.failed username=%s ip=%s',
                 (credentials or {}).get('username', '-'),
-                _client_ip(request),
+                _audit_ip(request),
             )
 
         @receiver(user_logged_out)
@@ -48,5 +45,5 @@ class AccountsConfig(AppConfig):
             logger.info(
                 'login.logout user=%s ip=%s',
                 user.get_username() if user else '-',
-                _client_ip(request),
+                _audit_ip(request),
             )

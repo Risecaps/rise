@@ -56,6 +56,9 @@ is done, update the matching row in the questionnaire.
 | Privileged account inventory | No formal register | List every ADMIN / superuser / hosting-admin account and who holds it; no shared logins | E5 |
 | Access review schedule | No process | Define a recurring review (e.g. per semester) with a simple checklist | E6 |
 | Account lifecycle procedure | No written procedure | Document joiner/mover/leaver steps (create, change role, disable, delete) | E3 |
+| Verify self-registered accounts | `/register/` has no approval or identity check | Verify student LRN / guardian relationship before allowing access to real records; document who approves | E3 |
+| Trusted proxy allowlist | `X-Forwarded-For` is ignored by default | If deployed behind a proxy, set `RISE_TRUSTED_PROXY_IPS` to the proxy IP(s); otherwise leave unset so client IPs cannot be spoofed | E3, G5 |
+| Shared rate-limit cache | Default `LocMemCache` is per-process | Configure a shared Django cache (e.g. Redis) so login/register limits apply across all workers | G5 |
 | Deploy permissions | No pipeline | Define who can deploy/modify production and document it | B4 |
 | Deployment authorization log | No deployment records | Keep a deploy log / checklist; authorise and record each production change | B5 |
 

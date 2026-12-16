@@ -10,6 +10,8 @@ class User(AbstractUser):
         PARENT = "PARENT", "Parent/Guardian"
         STUDENT = "STUDENT", "Student"
 
+    middle_name = models.CharField(max_length=150, blank=True)
+
     role = models.CharField(
         max_length=10,
         choices=Role.choices,

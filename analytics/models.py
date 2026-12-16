@@ -47,6 +47,14 @@ class Student(models.Model):
         null=True,
         blank=True,
     )
+    teachers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="taught_students",
+        blank=True,
+        limit_choices_to={"role": "TEACHER"},
+        verbose_name="Assigned teachers",
+        help_text="Teachers who teach this student. Only these students are visible to each teacher.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -138,6 +146,203 @@ class StudentAttribute(models.Model):
 
     def __str__(self):
         return f"{self.student} attributes ({self.school_year} {self.term})"
+
+
+class AttendanceRecord(models.Model):
+    class Status(models.TextChoices):
+        PRESENT = "PRESENT", "Present"
+        ABSENT = "ABSENT", "Absent"
+        LATE = "LATE", "Late"
+        EXCUSED = "EXCUSED", "Excused"
+
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="attendance_records",
+    )
+    date = models.DateField(db_index=True)
+    status = models.CharField(
+        max_length=8,
+        choices=Status.choices,
+        default=Status.PRESENT,
+    )
+    remarks = models.CharField(max_length=200, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="attendance_recorded",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-date", "student__last_name", "student__first_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student", "date"],
+                name="unique_attendance_per_day",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["date", "status"], name="attendance_date_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.student} - {self.get_status_display()} ({self.date})"
+
+
+class ClassActivityManager(models.Manager):
+    """Default manager that hides archived activities."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(is_archived=False)
+
+
+class ClassActivity(models.Model):
+    class Kind(models.TextChoices):
+        QUIZ = "QUIZ", "Quiz"
+        ASSIGNMENT = "ASSIGNMENT", "Assignment"
+        PROJECT = "PROJECT", "Project"
+        PERFORMANCE = "PERFORMANCE", "Performance task"
+        RECITATION = "RECITATION", "Recitation"
+        OTHER = "OTHER", "Other"
+
+    COMPLETED_STATUSES = ("SUBMITTED", "LATE", "GRADED")
+
+    subject = models.CharField(max_length=100)
+    title = models.CharField(max_length=150)
+    kind = models.CharField(
+        max_length=12,
+        choices=Kind.choices,
+        default=Kind.ASSIGNMENT,
+    )
+    term = models.CharField(max_length=2, choices=AcademicRecord.Term.choices)
+    school_year = models.CharField("School year", max_length=9)
+    grade_level = models.CharField(max_length=2, choices=Student.GradeLevel.choices)
+    strand = models.CharField(max_length=5, choices=Student.Strand.choices)
+    section = models.CharField(max_length=20)
+    due_date = models.DateField()
+    max_score = models.DecimalField(
+        "Maximum score",
+        max_digits=6,
+        decimal_places=2,
+        default=100,
+    )
+    late_grace_days = models.PositiveSmallIntegerField(
+        "Late grace period",
+        null=True,
+        blank=True,
+        help_text=(
+            "Days after the due date that still count as on time. "
+            "Leave blank to use the school-wide setting."
+        ),
+    )
+    is_archived = models.BooleanField(default=False, db_index=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    description = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="activities_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects = ClassActivityManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        ordering = ["-due_date", "-id"]
+        verbose_name_plural = "class activities"
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "title",
+                    "subject",
+                    "school_year",
+                    "term",
+                    "grade_level",
+                    "strand",
+                    "section",
+                ],
+                condition=models.Q(is_archived=False),
+                name="unique_class_activity",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.title} - {self.subject} ({self.section}, {self.school_year} {self.term})"
+
+
+class ActivitySubmission(models.Model):
+    class Status(models.TextChoices):
+        MISSING = "MISSING", "Missing"
+        SUBMITTED = "SUBMITTED", "Submitted"
+        LATE = "LATE", "Late"
+        GRADED = "GRADED", "Graded"
+        EXCUSED = "EXCUSED", "Excused"
+
+    COMPLETED_STATUSES = ClassActivity.COMPLETED_STATUSES
+
+    activity = models.ForeignKey(
+        ClassActivity,
+        on_delete=models.CASCADE,
+        related_name="submissions",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="activity_submissions",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.MISSING,
+    )
+    score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    remarks = models.CharField(max_length=200, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="activity_submissions_updated",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__last_name", "student__first_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["activity", "student"],
+                name="unique_activity_submission",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["status"], name="submission_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.activity} - {self.student} ({self.status})"
+
+    @property
+    def is_completed(self):
+        return self.status in self.COMPLETED_STATUSES
+
+    @property
+    def is_missing(self):
+        return self.status == self.Status.MISSING
 
 
 class RiskPrediction(models.Model):
@@ -260,12 +465,30 @@ class ActivityLog(models.Model):
         related_name="activity_logs",
         null=True,
     )
+    activity = models.ForeignKey(
+        ClassActivity,
+        on_delete=models.SET_NULL,
+        related_name="log_entries",
+        null=True,
+        blank=True,
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.SET_NULL,
+        related_name="activity_log_entries",
+        null=True,
+        blank=True,
+    )
     action = models.CharField(max_length=50)
     details = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def action_label(self):
+        return self.action.replace(".", " ").replace("_", " ").capitalize()
 
     def __str__(self):
         who = self.user.username if self.user else "system"
@@ -280,6 +503,7 @@ class Notification(models.Model):
         ESCALATION = "ESCALATION", "Escalation"
         MESSAGE = "MESSAGE", "Message"
         CONSENT = "CONSENT", "Consent"
+        ACTIVITY = "ACTIVITY", "Activity"
         SYSTEM = "SYSTEM", "System"
 
     user = models.ForeignKey(

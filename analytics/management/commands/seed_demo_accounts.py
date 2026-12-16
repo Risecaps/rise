@@ -106,6 +106,16 @@ class Command(BaseCommand):
             assigned.add(low_student.pk)
 
         demo_students = [s for s in (high_student, moderate_student, low_student) if s]
+        if high_student:
+            cohort = Student.objects.filter(
+                grade_level=high_student.grade_level,
+                strand=high_student.strand,
+                section=high_student.section,
+                school_year=high_student.school_year,
+            )
+            taught_ids = set(cohort.values_list("pk", flat=True))
+            taught_ids.update(student.pk for student in demo_students)
+            teacher.taught_students.set(Student.objects.filter(pk__in=taught_ids))
         if not demo_students:
             self.stderr.write("No students found; run seed_demo_data first.")
             return

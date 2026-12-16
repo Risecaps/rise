@@ -1,7 +1,7 @@
 # RISE — Requirements Specification
 
-**Web-Based AI-Assisted Predictive Analytics System for Student Academic Performance Analysis and Early Intervention**
-Triala National High School – Senior High School
+**Web-Based AI-Assisted Predictive Analytics System for Student Academic Performance Analysis and Early Intervention in Guimba Senior High School**
+Guimba Senior High School
 
 ---
 

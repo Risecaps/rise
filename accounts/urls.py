@@ -3,15 +3,22 @@ from django.urls import path
 
 from . import views
 
+
+# Password reset uses the demo-aware view: the emailed link is always sent,
+# and a visible fallback link is shown only in DEBUG when mail is unavailable.
+
 urlpatterns = [
     path("", views.home, name="home"),
     path("login/", auth_views.LoginView.as_view(), name="login"),
+    path("register/", views.register, name="register"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     # Self-service password reset (link is emailed; console backend in dev).
-    path("password_reset/", auth_views.PasswordResetView.as_view(), name="password_reset"),
+    # The HTML alternative is sent alongside the plain-text template when SMTP
+    # is configured; the text version always contains the reset link.
+    path("password_reset/", views.DemoPasswordResetView.as_view(), name="password_reset"),
     path(
         "password_reset/done/",
-        auth_views.PasswordResetDoneView.as_view(),
+        views.DemoPasswordResetDoneView.as_view(),
         name="password_reset_done",
     ),
     path(

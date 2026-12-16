@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load ui %}
 {% block title %}{% if object %}Edit Student{% else %}Add Student{% endif %} | RISE{% endblock %}
-{% block breadcrumb %}<a href="{% url 'student_list' %}">Students</a><span class="crumb-sep">/</span>{% if object %}Edit{% else %}Add{% endif %}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'student_list' %}">My Students</a><span class="crumb-sep">/</span>{% if object %}Edit{% else %}Add{% endif %}{% endblock %}
 {% block content %}
 <div class="page-head" style="margin-bottom:16px">
     <div>

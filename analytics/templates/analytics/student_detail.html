@@ -1,24 +1,41 @@
 {% extends "base.html" %}
 {% load ui %}
 {% block title %}{{ student.full_name }} | RISE{% endblock %}
-{% block breadcrumb %}<a href="{% url 'student_list' %}">Students</a><span class="crumb-sep">/</span>{{ student.full_name }}{% endblock %}
+{% block breadcrumb %}{% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}<a href="{% url 'student_list' %}">My Students</a>{% elif user.role == 'PARENT' %}<a href="{% url 'parent_dashboard' %}">My Children</a>{% else %}<a href="{% url 'student_dashboard' %}">My Dashboard</a>{% endif %}<span class="crumb-sep">/</span>{{ student.full_name }}{% endblock %}
 {% block content %}
-<div class="page-head">
-    <div>
-        <h1>{% icon 'students' size=24 class_='page-title-ico' %}{{ student.full_name }}</h1>
-        <p class="sub">Grade {{ student.grade_level }} &middot; {{ student.strand }} &middot; {{ student.section }} &middot; SY {{ student.school_year }}</p>
+<div class="page-head detail-page-head">
+    <div class="detail-identity">
+        <span class="detail-avatar" aria-hidden="true">{{ student.first_name|slice:":1"|upper }}{{ student.last_name|slice:":1"|upper }}</span>
+        <div>
+            <h1>{% icon 'students' size=24 class_='page-title-ico' %}{{ student.full_name }}</h1>
+            <p class="sub">Grade {{ student.grade_level }} &middot; {{ student.strand }} &middot; {{ student.section }} &middot; SY {{ student.school_year }}</p>
+        </div>
     </div>
-    <div class="actions">
-        <a class="btn btn-secondary" href="{% url 'student_list' %}">{% icon 'arrow-left' size=15 %} All Students</a>
+    <div class="actions detail-actions">
+        {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
+        <a class="btn btn-secondary" href="{% url 'student_list' %}">{% icon 'arrow-left' size=15 %} My Students</a>
+        {% elif user.role == 'PARENT' %}
+        <a class="btn btn-secondary" href="{% url 'parent_dashboard' %}">{% icon 'arrow-left' size=15 %} My Children</a>
+        {% else %}
+        <a class="btn btn-secondary" href="{% url 'student_dashboard' %}">{% icon 'arrow-left' size=15 %} My Dashboard</a>
+        {% endif %}
         {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
         <a class="btn btn-secondary" href="{% url 'student_update' student.pk %}">{% icon 'edit' size=15 %} Edit Profile</a>
-        <a class="btn btn-secondary" href="{% url 'student_report' student.pk %}">{% icon 'report' size=15 %} Report</a>
+        <a class="btn btn-secondary" href="{% url 'student_report' student.pk %}">{% icon 'insights' size=15 %} Risk Report</a>
+        <a class="btn btn-secondary" href="{% url 'report_card' student.pk %}">{% icon 'report' size=15 %} Report Card</a>
         <a class="btn btn-accent" href="{% url 'intervention_create' %}?student={{ student.pk }}">{% icon 'plus' size=15 %} New Intervention</a>
         <a class="btn btn-secondary" href="{% url 'casenote_create' student.pk %}">{% icon 'notes' size=15 %} Case Note</a>
         <a class="btn btn-secondary" href="{% url 'contact_staff' student.pk %}">{% icon 'messages' size=15 %} Contact</a>
         {% endif %}
     </div>
 </div>
+
+{% if subject_chips %}
+<div class="subject-chips-row" aria-label="Subjects in this student's grade records">
+    <span class="subject-chips-label">{% icon 'report' size=14 %} Subjects</span>
+    {% for subject in subject_chips %}<span class="subject-chip">{{ subject }}</span>{% endfor %}
+</div>
+{% endif %}
 
 {% if latest_prediction %}
 <div class="section">
@@ -34,6 +51,16 @@
 </div>
 {% endif %}
 
+<nav class="detail-tabs no-print" role="tablist" aria-label="Student record sections">
+    <button type="button" class="detail-tab is-active" role="tab" aria-selected="true"
+            aria-controls="detail-panel-overview" data-tab="overview">{% icon 'dashboard' size=15 %} Overview</button>
+    <button type="button" class="detail-tab" role="tab" aria-selected="false"
+            aria-controls="detail-panel-academics" data-tab="academics">{% icon 'insights' size=15 %} Academics</button>
+    <button type="button" class="detail-tab" role="tab" aria-selected="false"
+            aria-controls="detail-panel-support" data-tab="support">{% icon 'messages' size=15 %} Support</button>
+</nav>
+
+<div class="detail-panel" id="detail-panel-overview" role="tabpanel" data-panel="overview" aria-label="Overview">
 <div class="detail-grid">
     <div class="card">
         <h2>{% icon 'roster' size=17 %} Profile</h2>
@@ -80,13 +107,96 @@
         {% endif %}
 
         {% if recommendations %}
-        <h2 style="margin-top:18px">{% icon 'check' size=17 %} Recommended next steps</h2>
+        <h2 class="subhead">{% icon 'check' size=17 %} Recommended next steps</h2>
         <ul>
             {% for key, label in recommendations %}
             <li>{{ label }}</li>
             {% endfor %}
         </ul>
         {% endif %}
+    </div>
+</div>
+
+<div class="detail-grid">
+    <div class="card">
+        <h2>{% icon 'calendar' size=17 %} Attendance <span class="muted subhead-note">last 30 days</span></h2>
+        <div class="mini-metrics">
+            <div><span>Rate</span><strong>{{ attendance_summary.rate }}%</strong></div>
+            <div><span>Present</span><strong>{{ attendance_summary.present }}</strong></div>
+            <div><span>Late</span><strong>{{ attendance_summary.late }}</strong></div>
+            <div><span>Absent</span><strong>{{ attendance_summary.absent }}</strong></div>
+            <div><span>Excused</span><strong>{{ attendance_summary.excused }}</strong></div>
+            <div><span>Recorded</span><strong>{{ attendance_summary.total }}</strong></div>
+        </div>
+        {% if recent_attendance %}
+        <p class="muted section-note">Recent records</p>
+        <ul class="compact-list">
+            {% for record in recent_attendance %}
+            <li>
+                <span class="badge badge-{% if record.status == 'PRESENT' %}low{% elif record.status == 'ABSENT' %}high{% elif record.status == 'LATE' %}moderate{% else %}neutral{% endif %}">{{ record.get_status_display }}</span>
+                {{ record.date|date:"M j, Y" }}
+                {% if record.remarks %}<span class="muted">&middot; {{ record.remarks }}</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted section-note">No attendance recorded in the last 30 days.</p>
+        {% endif %}
+        <div class="actions panel-actions">
+            {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
+            <a class="btn btn-secondary btn-small" href="{% url 'attendance_list' %}?grade_level={{ student.grade_level }}&amp;strand={{ student.strand }}&amp;section={{ student.section }}">{% icon 'eye' size=14 %} Open register</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>{% icon 'notes' size=17 %} Activities</h2>
+        <div class="mini-metrics">
+            <div><span>Done</span><strong>{{ activity_summary.completed }}</strong></div>
+            <div><span>Missing</span><strong>{{ activity_summary.missing }}</strong></div>
+            {% if activity_summary.pending %}<div><span>Not yet due</span><strong>{{ activity_summary.pending }}</strong></div>{% endif %}
+            <div><span>Excused</span><strong>{{ activity_summary.excused }}</strong></div>
+            <div><span>Completion</span><strong>{{ activity_summary.rate_display }}</strong></div>
+        </div>
+        {% if recent_submissions %}
+        <p class="muted section-note">Recent work</p>
+        <ul class="compact-list">
+            {% for submission in recent_submissions %}
+            <li>
+                <span class="badge {{ submission.status_class }}">{{ submission.display_status }}</span>
+                {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
+                <a href="{% url 'activity_detail' submission.activity.pk %}">{{ submission.activity.title }}</a>
+                {% else %}
+                <strong>{{ submission.activity.title }}</strong>
+                {% endif %}
+                <span class="muted">&middot; due {{ submission.activity.due_date|date:"M j" }} &middot; {{ submission.score|default_if_none:"—" }} / {{ submission.activity.max_score|floatformat:"-2" }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        {% if missing_activities %}
+        <p class="muted section-note">Missing work</p>
+        <ul class="compact-list">
+            {% for submission in missing_activities %}
+            <li>
+                {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
+                <a href="{% url 'activity_detail' submission.activity.pk %}">{{ submission.activity.title }}</a>
+                {% else %}
+                <strong>{{ submission.activity.title }}</strong>
+                {% endif %}
+                <span class="muted">&middot; {{ submission.activity.subject }} &middot; due {{ submission.activity.due_date|date:"M j" }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted section-note">No missing activities.</p>
+        {% endif %}
+        <div class="actions panel-actions">
+            {% if user.role == 'TEACHER' or user.role == 'GUIDANCE' or user.role == 'ADMIN' %}
+            <a class="btn btn-secondary btn-small" href="{% url 'activity_list' %}?grade_level={{ student.grade_level }}&amp;strand={{ student.strand }}&amp;section={{ student.section }}">{% icon 'eye' size=14 %} View activities</a>
+            {% endif %}
+            <a class="btn btn-secondary btn-small" href="{% url 'report_card' student.pk %}">{% icon 'report' size=14 %} Report Card</a>
+        </div>
     </div>
 </div>
 
@@ -103,7 +213,7 @@
             <div class="factor-value">{{ factor.value }} &middot; {{ factor.contribution }}%</div>
         </div>
         {% endfor %}
-        <p class="muted" style="margin-top:12px">Share of the model&rsquo;s high-risk signal, largest first.</p>
+        <p class="muted section-note">Share of the model&rsquo;s high-risk signal, largest first.</p>
     </div>
 </div>
 {% endif %}
@@ -123,7 +233,9 @@
     </div>
 </div>
 {% endif %}
+</div><!-- /overview panel -->
 
+<div class="detail-panel" id="detail-panel-support" role="tabpanel" data-panel="support" aria-label="Support" hidden>
 <div class="section">
     <div class="section-header">
         <h2>{% icon 'notes' size=17 %} Case Notes</h2>
@@ -228,7 +340,9 @@
     <p class="muted">No escalations for this student.</p>
     {% endif %}
 </div>
+</div><!-- /support panel -->
 
+<div class="detail-panel" id="detail-panel-academics" role="tabpanel" data-panel="academics" aria-label="Academics" hidden>
 <div class="section">
     <div class="section-header">
         <h2>{% icon 'report' size=17 %} Grades</h2>
@@ -334,4 +448,31 @@
     </table>
     </div>
 </div>
+</div><!-- /academics panel -->
+
+<script>
+(function () {
+    var tabs = document.querySelectorAll('.detail-tab');
+    if (!tabs.length) return;
+    function activate(name) {
+        tabs.forEach(function (tab) {
+            var on = tab.getAttribute('data-tab') === name;
+            tab.classList.toggle('is-active', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        document.querySelectorAll('.detail-panel').forEach(function (panel) {
+            panel.hidden = panel.getAttribute('data-panel') !== name;
+        });
+        try { sessionStorage.setItem('rise-student-detail-tab', name); } catch (e) {}
+    }
+    tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () { activate(tab.getAttribute('data-tab')); });
+    });
+    var last = null;
+    try { last = sessionStorage.getItem('rise-student-detail-tab'); } catch (e) {}
+    if (last && document.querySelector('.detail-tab[data-tab="' + last + '"]')) {
+        activate(last);
+    }
+})();
+</script>
 {% endblock %}

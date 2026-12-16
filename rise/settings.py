@@ -19,6 +19,43 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _load_env_file(path):
+    """Populate os.environ from a .env file without overriding real env vars.
+
+    Deliberately dependency-free (no python-dotenv needed). Blank lines and
+    comments are ignored, an optional ``export `` prefix is accepted, and
+    matching surrounding quotes are stripped from values. Set
+    RISE_IGNORE_DOTENV=1 to skip this file entirely (used by config tests).
+    """
+    if os.getenv("RISE_IGNORE_DOTENV", "").lower() in ("1", "true", "yes"):
+        return
+    try:
+        # utf-8-sig also accepts files saved with a BOM by Windows editors.
+        with path.open(encoding="utf-8-sig") as env_file:
+            for raw_line in env_file:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[len("export "):].lstrip()
+                if "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key, value = key.lstrip("\ufeff").strip(), value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                    value = value[1:-1]
+                if key and key not in os.environ:
+                    os.environ[key] = value
+    except OSError:
+        # No .env file is fine: real environment variables still work.
+        pass
+
+
+# Copy .env.example to .env for local overrides; real environment variables
+# always win over values in the file. .env is git-ignored (never commit secrets).
+_load_env_file(BASE_DIR / ".env")
+
+
 # Security settings are read from environment variables so the same codebase
 # can run a development demo and a production deployment. Copy .env.example
 # to .env for local overrides; never commit real secrets.
@@ -115,6 +152,11 @@ ROOT_URLCONF = 'rise.urls'
 
 AUTH_USER_MODEL = 'accounts.User'
 
+AUTHENTICATION_BACKENDS = [
+    'accounts.backends.EmailOrUsernameBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
+
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home'
 LOGOUT_REDIRECT_URL = 'login'
@@ -187,16 +229,29 @@ STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 
 
-# Email (password reset flow). Console backend by default so reset links are
-# printed to the dev server console; set RISE_EMAIL_BACKEND to an SMTP backend
-# (e.g. django.core.mail.backends.smtp.EmailBackend) for real deployments.
-EMAIL_BACKEND = os.getenv('RISE_EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
-EMAIL_HOST = os.getenv('RISE_EMAIL_HOST', '')
+# Email (password reset flow). With no SMTP credentials configured the console
+# backend prints reset links to the dev server terminal, so the demo works out
+# of the box. Copy .env.example to .env and fill in the RISE_EMAIL_* values to
+# deliver real mail; SMTP is then selected automatically. RISE_EMAIL_BACKEND
+# can still override the choice explicitly.
+EMAIL_HOST = os.getenv('RISE_EMAIL_HOST', '').strip()
 EMAIL_PORT = int(os.getenv('RISE_EMAIL_PORT', '587'))
-EMAIL_HOST_USER = os.getenv('RISE_EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('RISE_EMAIL_HOST_PASSWORD', '')
+EMAIL_HOST_USER = os.getenv('RISE_EMAIL_HOST_USER', '').strip()
+EMAIL_HOST_PASSWORD = os.getenv('RISE_EMAIL_HOST_PASSWORD', '').strip()
 EMAIL_USE_TLS = os.getenv('RISE_EMAIL_USE_TLS', '1').lower() in ('1', 'true', 'yes')
-DEFAULT_FROM_EMAIL = os.getenv('RISE_FROM_EMAIL', 'RISE <no-reply@rise.local>')
+EMAIL_USE_SSL = os.getenv('RISE_EMAIL_USE_SSL', '0').lower() in ('1', 'true', 'yes')
+if EMAIL_USE_SSL:
+    EMAIL_USE_TLS = False  # SSL/TLS on a separate port; never both.
+EMAIL_TIMEOUT = int(os.getenv('RISE_EMAIL_TIMEOUT', '10'))
+DEFAULT_FROM_EMAIL = os.getenv('RISE_FROM_EMAIL') or (
+    'RISE <%s>' % EMAIL_HOST_USER if EMAIL_HOST_USER else 'RISE <no-reply@rise.local>'
+)
+_DEFAULT_EMAIL_BACKEND = (
+    'django.core.mail.backends.smtp.EmailBackend'
+    if EMAIL_HOST and EMAIL_HOST_USER and EMAIL_HOST_PASSWORD
+    else 'django.core.mail.backends.console.EmailBackend'
+)
+EMAIL_BACKEND = os.getenv('RISE_EMAIL_BACKEND', _DEFAULT_EMAIL_BACKEND)
 
 
 # Logging: application errors and authentication events (login success/failure/

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% load ui %}
-{% block title %}Students | RISE{% endblock %}
-{% block breadcrumb %}Students{% endblock %}
+{% block title %}My Students | RISE{% endblock %}
+{% block breadcrumb %}My Students{% endblock %}
 {% block content %}
 <div class="page-head">
     <div>
-        <h1>{% icon 'students' size=24 class_='page-title-ico' %}Students</h1>
-        <p class="sub">Search, filter, and manage student records.</p>
+        <h1>{% icon 'students' size=24 class_='page-title-ico' %}My Students</h1>
+        <p class="sub">Search and filter your students by subject, section, strand, or risk level.</p>
     </div>
     <div class="actions">
         <a class="btn btn-secondary" href="{% url 'student_import' %}">{% icon 'upload' size=15 %} Import CSV</a>
@@ -15,23 +15,75 @@
     </div>
 </div>
 
-<form method="get" class="filters">
-    <input type="text" name="q" value="{{ filters.q }}" placeholder="Search name or LRN...">
-    <select name="grade_level">
-        <option value="">Grade level</option>
-        {% for value, label in grade_levels %}
-        <option value="{{ value }}" {% if filters.grade_level == value %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-    </select>
-    <select name="strand">
-        <option value="">Strand</option>
-        {% for value, label in strands %}
-        <option value="{{ value }}" {% if filters.strand == value %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-    </select>
-    <button type="submit" class="btn-secondary">{% icon 'filter' size=15 %} Filter</button>
-    <a class="btn btn-secondary" href="{% url 'student_list' %}">Reset</a>
-</form>
+<div class="filter-card">
+    <div class="filter-head">
+        {% icon 'filter' size=15 %} <span>Filters</span>
+        {% if filters.q or filters.grade_level or filters.strand or filters.section or filters.subject %}
+        <span class="filter-chips">
+            {% if filters.q %}<span class="filter-chip">Search: {{ filters.q }}</span>{% endif %}
+            {% if filters.grade_level %}<span class="filter-chip">Grade {{ filters.grade_level }}</span>{% endif %}
+            {% if filters.strand %}<span class="filter-chip">{{ filters.strand }}</span>{% endif %}
+            {% if filters.section %}<span class="filter-chip">{{ filters.section }}</span>{% endif %}
+            {% if filters.subject %}<span class="filter-chip">{{ filters.subject }}</span>{% endif %}
+        </span>
+        {% endif %}
+        <span class="filter-hint">Dropdowns update the table instantly</span>
+    </div>
+    <form method="get" class="filter-panel auto-filter">
+        <div class="filter-field filter-field-search">
+            <label for="student-q">Search student</label>
+            <input id="student-q" type="text" name="q" value="{{ filters.q }}" placeholder="Name or LRN...">
+        </div>
+        <div class="filter-field">
+            <label for="student-subject">Subject</label>
+            <select id="student-subject" name="subject">
+                <option value="">All subjects</option>
+                {% for subject in subjects %}
+                <option value="{{ subject }}" {% if filters.subject == subject %}selected{% endif %}>{{ subject }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="student-grade">Grade level</label>
+            <select id="student-grade" name="grade_level">
+                <option value="">All grades</option>
+                {% for value, label in grade_levels %}
+                <option value="{{ value }}" {% if filters.grade_level == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="student-strand">Strand</label>
+            <select id="student-strand" name="strand">
+                <option value="">All strands</option>
+                {% for value, label in strands %}
+                <option value="{{ value }}" {% if filters.strand == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="student-section">Section</label>
+            <select id="student-section" name="section">
+                <option value="">All sections</option>
+                {% for value in sections %}
+                <option value="{{ value }}" {% if filters.section == value %}selected{% endif %}>{{ value }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn">{% icon 'filter' size=15 %} Apply</button>
+            <a class="btn btn-secondary" href="{% url 'student_list' %}">Reset</a>
+        </div>
+    </form>
+    <div class="filter-sort-row">
+        <span class="risk-sort-label">Sort by risk</span>
+        <a class="btn btn-secondary btn-small {% if sort == 'risk' and order == 'desc' %}active{% endif %}" href="{{ risk_sort_links.high_low }}">High &rarr; Low</a>
+        <a class="btn btn-secondary btn-small {% if sort == 'risk' and order == 'asc' %}active{% endif %}" href="{{ risk_sort_links.low_high }}">Low &rarr; High</a>
+        {% if sort == 'risk' %}
+        <span class="muted">Currently showing {{ order_label }}</span>
+        {% endif %}
+    </div>
+</div>
 
 <div class="table-wrap">
 <table>
@@ -68,11 +120,5 @@
 </table>
 </div>
 
-{% if is_paginated %}
-<div class="pagination">
-    {% if page_obj.has_previous %}<a href="?page=1">first</a><a href="?page={{ page_obj.previous_page_number }}">{% icon 'chev-left' size=14 %} prev</a>{% endif %}
-    <span class="current">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
-    {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">next {% icon 'chev-right' size=14 %}</a><a href="?page={{ page_obj.paginator.num_pages }}">last</a>{% endif %}
-</div>
-{% endif %}
+{% include "analytics/_pagination.html" %}
 {% endblock %}

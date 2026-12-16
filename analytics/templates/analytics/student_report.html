@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load ui %}
 {% block title %}Report: {{ student.full_name }} | RISE{% endblock %}
-{% block breadcrumb %}<a href="{% url 'student_list' %}">Students</a><span class="crumb-sep">/</span><a href="{% url 'student_detail' student.pk %}">{{ student.full_name }}</a><span class="crumb-sep">/</span>Report{% endblock %}
+{% block breadcrumb %}<a href="{% url 'student_list' %}">My Students</a><span class="crumb-sep">/</span><a href="{% url 'student_detail' student.pk %}">{{ student.full_name }}</a><span class="crumb-sep">/</span>Report{% endblock %}
 {% block content %}
 <div class="page-head" style="margin-bottom:16px">
     <div>
@@ -16,7 +16,7 @@
 <div class="card">
     <div class="report-head">
         <h2>RISE for Student Academic Performance Analysis</h2>
-        <p class="muted">Triala National High School &middot; Senior High School &middot; SY {{ student.school_year }}</p>
+        <p class="muted">Guimba Senior High School &middot; SY {{ student.school_year }}</p>
     </div>
     <dl class="detail-list">
         <dt>LRN</dt><dd>{{ student.lrn }}</dd>

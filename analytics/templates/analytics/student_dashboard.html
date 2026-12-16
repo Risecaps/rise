@@ -10,6 +10,11 @@
         <p class="sub">{{ student.full_name }} &middot; Grade {{ student.grade_level }} &middot; {{ student.strand }} &middot; {{ student.section }} &middot; {{ student.school_year }}</p>
         {% endif %}
     </div>
+    {% if student is not None %}
+    <div class="actions">
+        <a class="btn btn-secondary" href="{% url 'report_card' student.pk %}">{% icon 'report' size=15 %} My Report Card</a>
+    </div>
+    {% endif %}
 </div>
 
 {% if student is None %}

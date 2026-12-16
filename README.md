@@ -1,10 +1,67 @@
-# RISE — AI-Assisted Predictive Analytics for Student Academic Performance
+# RISE: A Web-Based AI-Assisted Predictive Analytics System for Student Academic Performance Analysis and Early Intervention in Guimba Senior High School
 
-**R**isk assessment & **I**ntervention **S**ystem for **E**arly warning
-Web-Based AI-Assisted Predictive Analytics System for Student Academic Performance Analysis and Early Intervention
-**Triala National High School – Senior High School**
+**R**isk assessment & **I**ntervention **S**ystem for **E**arly warning  
+Guimba Senior High School · Senior High School Capstone Project
 
-RISE is a web application that predicts which senior high school students are at risk of academic failure and guides early intervention. It uses machine learning (scikit-learn Random Forest) on attendance, class participation, homework completion, conduct, and grade data to produce a **risk score** per student per quarter, visible to teachers, guidance counselors, parents, and students according to their role.
+> Repository: [github.com/Risecaps/rise](https://github.com/Risecaps/rise)
+
+## Project Overview
+
+RISE is a web-based, AI-assisted predictive analytics system designed for Guimba Senior High School. It centralizes student academic records, attendance, and classroom activity data, then uses a machine-learning model to estimate each student's risk of academic failure early in the school year. Results are presented as **LOW**, **MODERATE**, or **HIGH** risk through role-based dashboards so teachers, guidance counselors, administrators, parents, and students can act before failure occurs.
+
+The system runs on a Django + SQLite stack and performs machine-learning inference on-premise. This keeps student information within the school and supports the Data Privacy Act of 2012.
+
+## Project Objectives
+
+1. Centralize student academic records, grades, attendance, and classroom activity data in one secure web-based system for Guimba Senior High School.
+2. Apply machine learning to generate early academic-risk predictions using grades, attendance, participation, homework completion, and conduct.
+3. Provide role-based dashboards and reports for administrators, teachers, guidance counselors, parents, and students.
+4. Enable teachers and guidance counselors to record, monitor, and evaluate interventions for at-risk students.
+5. Support data-driven decision-making through school reports, insights, and exportable records while safeguarding student data.
+
+## Group Members
+
+| Name |
+|---|
+| Jhames Villanueva |
+| Glaisel Anne Pico |
+| Rhea Martinez |
+| Charisma Gamboa |
+| Kristian Bien Valiente |
+
+## Technologies and Tools
+
+| Layer | Technologies / Tools |
+|---|---|
+| Backend | Python 3.14, Django 6.0.2 |
+| Machine Learning | scikit-learn (`RandomForestClassifier`), pandas, NumPy, joblib |
+| Database | SQLite |
+| Frontend | Django templates, HTML5, CSS3, JavaScript |
+| Reporting | CSV export, browser print / Save as PDF |
+| Development | Git, GitHub, Visual Studio Code |
+| Quality Assurance | Django test runner, browser-based UI and overflow verification |
+| Security | Django authentication, role-based access control, CSRF protection, password hashing, local/on-premise inference |
+
+## Current Project Status
+
+**Status: Functional prototype — final testing and documentation in progress (December 2026).**
+
+Implemented and working:
+
+- Authentication and role-based access for Admin, Teacher, Guidance, Parent, and Student users
+- Student records, grades, attendance, class activities, and submissions
+- Machine-learning risk prediction with LOW / MODERATE / HIGH classification
+- Interventions, meetings, escalations, messages, and consent tracking
+- Dashboards, school reports, insights, report cards, and CSV exports
+- Audit log, data-health checks, activity archiving, and school-year rollover
+
+Ongoing:
+
+- Final full regression testing and browser/overflow verification
+- Backup parity and migration verification across environments
+- User acceptance testing and deployment planning
+
+The system is not yet deployed for production. The current build is a capstone prototype intended for demonstration and defense.
 
 ---
 
@@ -18,6 +75,9 @@ RISE is a web application that predicts which senior high school students are at
 | CSV import/export of student records | Teacher, Guidance, Admin |
 | AI risk prediction (Random Forest) with LOW / MODERATE / HIGH risk levels | Teacher, Guidance, Admin |
 | Printable per-student academic report (`/students/<pk>/report/`) | Teacher, Guidance, Admin, Parent |
+| Daily attendance register with present/late/absent/excused status (`/attendance/`) | Teacher, Guidance, Admin |
+| Section activities with per-student submitted/missing tracking and scores (`/activities/`) | Teacher, Guidance, Admin |
+| Printable report card with Q1–Q4 grades, attendance, activities, and conduct (`/students/<pk>/report-card/`) | Everyone (own record / own child) |
 | School risk report by strand and section + CSV export (`/reports/school/`) | Guidance, Admin |
 | Insights: section risk, weakest subjects, intervention effectiveness (`/insights/`) | Guidance, Admin |
 | Intervention recording and tracking (`/interventions/`) | Teacher, Guidance, Admin |
@@ -55,6 +115,7 @@ copy .env.example .env        # Windows
 # 4. Migrate and seed demo data (600 synthetic students)
 python manage.py migrate
 python manage.py seed_demo_data --count 600
+python manage.py seed_records_demo       # Seed attendance + class activities/submissions
 
 # 5. Train the model and generate predictions
 python manage.py train_model
@@ -64,7 +125,7 @@ python manage.py run_predictions
 python manage.py runserver
 ```
 
-Open http://127.0.0.1:8000 and sign in.
+Open https://rise-8ub3.onrender.com and sign in.
 
 ---
 
@@ -86,12 +147,53 @@ Open http://127.0.0.1:8000 and sign in.
 
 ```bash
 python manage.py seed_demo_data --count 600   # Seed synthetic students + grades + attributes
+python manage.py seed_records_demo            # Seed attendance + class activities/submissions
 python manage.py train_model                  # Train/save Random Forest model
 python manage.py train_model --csv data.csv   # Retrain from a CSV file
 python manage.py run_predictions              # Generate risk predictions for current term
 python manage.py test                         # Run the full test suite (slow, ~6-7 min)
 python manage.py test accounts analytics      # Quick subset
+python manage.py test_email you@example.com   # Verify forgot-password email delivery
 ```
+
+---
+
+## Email / Forgot password
+
+The **Forgot password?** link on the sign-in page sends a one-time reset link.
+
+- **Default (demo):** no credentials configured → the console backend prints
+  the reset link in the `runserver` terminal. No email is actually delivered.
+- **Real email:** copy `.env.example` to `.env` and fill in:
+
+```ini
+RISE_EMAIL_HOST=smtp.gmail.com
+RISE_EMAIL_PORT=587
+RISE_EMAIL_HOST_USER=your-address@gmail.com
+RISE_EMAIL_HOST_PASSWORD=your-16-character-app-password
+RISE_EMAIL_USE_TLS=1
+```
+
+SMTP is then selected automatically (or force it with
+`RISE_EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`).
+
+> Gmail requires an **App Password** (account password will not work). Enable
+> 2-Step Verification, then create one at <https://myaccount.google.com/apppasswords>.
+> Use port **587 with TLS** or **465 with `RISE_EMAIL_USE_SSL=1`**.
+
+Verify the setup before going live:
+
+```bash
+python manage.py test_email you@example.com
+```
+
+The reset email includes both a plain-text and a branded HTML version.
+`.env` is git-ignored — never commit real credentials.
+
+> **Demo fallback:** when `RISE_DEBUG=True` (the default), the "Check your
+> email" page also displays a one-time reset link directly on screen. This
+> keeps Forgot password usable for demos even when no mail server is
+> reachable. With `RISE_DEBUG=False` the link is never shown — only emailed.
 
 ---
 
@@ -163,4 +265,4 @@ docs/                    # Requirements document, architecture, demo script
 
 - No internet/cloud dependency; all inference is local.
 - Data model and flow are explained in `docs/ARCHITECTURE.md`.
-- The full test suite runs 58 tests across app features and the ML pipeline.
+- The automated test suite covers authentication, records, attendance, activities, reports, exports, system flows, and the ML pipeline.

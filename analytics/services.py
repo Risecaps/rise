@@ -1,11 +1,22 @@
 import json
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
+from decimal import Decimal
 
 from django.db.models import Avg, Count, F, Max, Q
+from django.urls import reverse
 from django.utils import timezone
 
 from .ml.features import FEATURE_COLUMNS
-from .models import AcademicRecord, Intervention, RiskPrediction, Student, SystemSetting
+from .models import (
+    AcademicRecord,
+    ActivitySubmission,
+    AttendanceRecord,
+    ClassActivity,
+    Intervention,
+    RiskPrediction,
+    Student,
+    SystemSetting,
+)
 
 SETTING_KEYS = {
     "risk_threshold_high": (
@@ -19,6 +30,10 @@ SETTING_KEYS = {
     "attendance_warning": (
         "attendance_warning",
         "Attendance rate (%) below this triggers an alert for a student",
+    ),
+    "late_grace_days": (
+        "late_grace_days",
+        "Days after the due date that still count as on time (0 - 30)",
     ),
 }
 
@@ -38,6 +53,7 @@ def ensure_settings():
             "risk_threshold_high": "0.70",
             "risk_threshold_moderate": "0.40",
             "attendance_warning": "80",
+            "late_grace_days": "0",
         }
         value = defaults.get(key, "")
         if not SystemSetting.objects.filter(key=key).exists():
@@ -80,6 +96,37 @@ def notify_staff_students(kind, title, message="", link=""):
     return [notify_user(u, kind, title, message, link) for u in users]
 
 
+def notify_activity_created(activity, students):
+    """Notify linked student and guardian accounts about a new activity."""
+    from accounts.models import User
+    from .models import Notification
+
+    recipients = {}
+    for student in students:
+        if student.user_id:
+            recipients.setdefault(student.user_id, (student.user, student))
+        for guardian in student.guardians.select_related("user"):
+            recipients.setdefault(guardian.user_id, (guardian.user, student))
+
+    created = []
+    for user, student in recipients.values():
+        if user.role == User.Role.STUDENT:
+            link = reverse("student_dashboard")
+        else:
+            link = reverse("student_detail", kwargs={"pk": student.pk})
+        created.append(
+            notify_user(
+                user,
+                Notification.Kind.ACTIVITY,
+                f"New activity: {activity.title}",
+                f"{activity.subject} · due {activity.due_date.strftime('%b %d, %Y')}",
+                link=link,
+                student=student,
+            )
+        )
+    return created
+
+
 def unread_notification_count(user):
     from .models import Notification
 
@@ -88,26 +135,39 @@ def unread_notification_count(user):
     return Notification.objects.filter(user=user, is_read=False).count()
 
 
-def latest_predictions():
+def latest_predictions(scope=None):
+    """Latest prediction per student, optionally limited to a student queryset."""
+    return _latest_predictions_for(scope, ("student_id",))
+
+
+def latest_predictions_by_term(scope=None):
+    """Latest prediction per student, school year, and term."""
+    return _latest_predictions_for(scope, ("student_id", "school_year", "term"))
+
+
+def _latest_predictions_for(scope, fields):
+    predictions = RiskPrediction.objects.all()
+    if scope is not None:
+        predictions = predictions.filter(student_id__in=scope.values("pk"))
     latest_ids = (
-        RiskPrediction.objects.values("student_id")
+        predictions.values(*fields)
         .annotate(max_id=Max("id"))
         .values("max_id")
     )
     return RiskPrediction.objects.filter(id__in=latest_ids)
 
 
-def risk_totals():
-    queryset = latest_predictions()
+def risk_totals(scope=None):
+    queryset = latest_predictions(scope)
     totals = {"LOW": 0, "MODERATE": 0, "HIGH": 0}
     for row in queryset.values("risk_level"):
         totals[row["risk_level"]] += 1
     return totals
 
 
-def risk_by_strand():
+def risk_by_strand(scope=None):
     rows = (
-        latest_predictions()
+        latest_predictions(scope)
         .filter(risk_level="HIGH")
         .values("student__strand")
         .annotate(high_count=Count("id"))
@@ -116,8 +176,8 @@ def risk_by_strand():
     return rows
 
 
-def strand_risk_summary():
-    rows = latest_predictions().values("student__strand").annotate(
+def strand_risk_summary(scope=None):
+    rows = latest_predictions(scope).values("student__strand").annotate(
         high=Count("id", filter=Q(risk_level="HIGH")),
         moderate=Count("id", filter=Q(risk_level="MODERATE")),
         low=Count("id", filter=Q(risk_level="LOW")),
@@ -147,8 +207,8 @@ def strand_risk_summary():
     return overview
 
 
-def intervention_outcome_summary():
-    rows = intervention_effectiveness()
+def intervention_outcome_summary(scope=None, status=None):
+    rows = intervention_effectiveness(scope, status)
     improved = sum(1 for r in rows if r["improved"])
     declined = len(rows) - improved
     avoided_decline = sum(
@@ -165,6 +225,191 @@ def intervention_outcome_summary():
     }
 
 
+def risk_interpretation(totals, scope_label="students"):
+    """Turn LOW/MODERATE/HIGH counts into a reading and teacher actions."""
+    total = sum(totals.values())
+    if not total:
+        return {
+            "tone": "neutral",
+            "headline": "No risk predictions yet.",
+            "detail": (
+                "Run a prediction so this chart can show how many students are "
+                "LOW, MODERATE, or HIGH risk."
+            ),
+            "actions": ["Run predictions to generate the current risk levels."],
+        }
+
+    high = totals["HIGH"]
+    moderate = totals["MODERATE"]
+    low = totals["LOW"]
+    percent = lambda count: round(count / total * 100, 1)
+    detail = (
+        f"{moderate} ({percent(moderate)}%) are MODERATE risk and "
+        f"{low} ({percent(low)}%) are LOW risk out of {total} predicted "
+        f"{scope_label}."
+    )
+    if high:
+        return {
+            "tone": "high",
+            "headline": (
+                f"{high} ({percent(high)}%) of {scope_label} are HIGH risk."
+            ),
+            "detail": detail,
+            "actions": [
+                f"Meet the {high} HIGH-risk students first and record an intervention for each one.",
+                f"Give the {moderate} MODERATE-risk students targeted support and recheck them after two weeks.",
+                f"Continue routine monitoring of the {low} LOW-risk students.",
+            ],
+        }
+    if moderate:
+        return {
+            "tone": "moderate",
+            "headline": (
+                f"No HIGH-risk {scope_label}; {moderate} ({percent(moderate)}%) are MODERATE risk."
+            ),
+            "detail": detail,
+            "actions": [
+                f"Start early support for the {moderate} MODERATE-risk students before they worsen.",
+                "Check attendance, homework completion, and grades weekly.",
+                "Keep the LOW-risk students on routine monitoring.",
+            ],
+        }
+    return {
+        "tone": "low",
+        "headline": f"All {total} predicted {scope_label} are LOW risk.",
+        "detail": "No HIGH or MODERATE risk students appear in the latest prediction run.",
+        "actions": [
+            "Maintain regular attendance and homework checks.",
+            "Re-run predictions after each grading period to catch new cases early.",
+        ],
+    }
+
+
+def group_risk_interpretation(rows, label_field, group_label="group"):
+    """Interpret a strand/section table where each row has high/moderate/low."""
+    if not rows:
+        return {
+            "tone": "neutral",
+            "headline": f"No {group_label} risk data yet.",
+            "detail": "Predictions grouped by this category will appear here.",
+            "actions": ["Run predictions to populate this chart."],
+        }
+    key = lambda row: (
+        row.get("high", 0) + row.get("moderate", 0),
+        row.get("at_risk_rate", row.get("high_rate", 0)),
+    )
+    top = max(rows, key=key)
+    name = top.get("label") or top.get(label_field) or "This group"
+    high, moderate, low = (
+        top.get("high", 0),
+        top.get("moderate", 0),
+        top.get("low", 0),
+    )
+    at_risk = high + moderate
+    tone = "high" if high else ("moderate" if moderate else "low")
+    return {
+        "tone": tone,
+        "headline": (
+            f"{name} has the most at-risk students: {at_risk} of {top.get('total', 0)}."
+        ),
+        "detail": (
+            f"In this {group_label}, {high} are HIGH, {moderate} are MODERATE, "
+            f"and {low} are LOW risk. Compare it with the other rows above."
+        ),
+        "actions": [
+            f"Focus the next intervention batch on {name}.",
+            "Review the attendance and grades of its HIGH-risk students first.",
+            "Assign tutors or peer support to its MODERATE-risk students.",
+        ],
+    }
+
+
+def subject_interpretation(row):
+    """Interpret the subject with the most students at risk."""
+    if not row:
+        return {
+            "tone": "neutral",
+            "headline": "No subject risk data yet.",
+            "detail": "Add grades and run predictions to identify the weakest subject.",
+            "actions": ["Record grades, then run predictions."],
+        }
+    grade_note = (
+        "The average is below the passing mark of 75."
+        if row["avg_grade"] < 75
+        else "The average is at or above the passing mark of 75."
+    )
+    return {
+        "tone": "high" if row["high_count"] else "moderate",
+        "headline": (
+            f"{row['subject']} has the most students at risk: "
+            f"{row['at_risk_count']} of {row['student_count']}."
+        ),
+        "detail": (
+            f"{row['high_count']} are HIGH and {row['moderate_count']} are "
+            f"MODERATE risk in this subject. Its average grade is "
+            f"{row['avg_grade']}. {grade_note}"
+        ),
+        "actions": [
+            "Open the subject overview and start with the HIGH-risk students listed there.",
+            "Reteach the lowest-scoring topics and give a short weekly check.",
+            "Escalate students who stay at risk after the next prediction run.",
+        ],
+    }
+
+
+def outcome_interpretation(outcomes):
+    """Interpret intervention effectiveness numbers."""
+    tracked = outcomes.get("tracked", 0)
+    if not tracked:
+        return {
+            "tone": "neutral",
+            "headline": "No interventions with before/after predictions yet.",
+            "detail": "Record an intervention, then run a new prediction to see its effect.",
+            "actions": ["Record interventions for at-risk students and re-run predictions."],
+        }
+    improved = outcomes.get("improved", 0)
+    declined = outcomes.get("declined", 0)
+    tone = "low" if improved >= declined else "high"
+    return {
+        "tone": tone,
+        "headline": (
+            f"{improved} of {tracked} tracked interventions lowered risk; "
+            f"{declined} did not."
+        ),
+        "detail": (
+            f"{outcomes.get('avoided_decline', 0)} intervention(s) helped a "
+            "HIGH or MODERATE student move to a lower risk level."
+        ),
+        "actions": [
+            "Continue the approach used for students whose risk improved.",
+            "Review the cases where risk increased and adjust the intervention.",
+            "Keep recording interventions so effectiveness stays measurable.",
+        ],
+    }
+
+
+def watchlist_interpretation(predictions):
+    count = len(predictions)
+    if not count:
+        return {
+            "tone": "low",
+            "headline": "No HIGH-risk students in the latest run.",
+            "detail": "The watchlist is empty for the current prediction.",
+            "actions": ["Keep monitoring MODERATE-risk students for early signs."],
+        }
+    return {
+        "tone": "high",
+        "headline": f"{count} HIGH-risk student(s) need immediate attention.",
+        "detail": (
+            "These students have the highest risk scores in the latest prediction run."
+        ),
+        "actions": [
+            "Open each student's record and assign a specific intervention.",
+            "Contact the guardian of each HIGH-risk student.",
+        ],
+    }
+
+
 def risk_trend_points(student, limit=10):
     predictions = list(
         student.risk_predictions.order_by("predicted_at")[:limit]
@@ -174,9 +419,9 @@ def risk_trend_points(student, limit=10):
     return [{"score": p.risk_score, "level": p.risk_level} for p in predictions]
 
 
-def section_risk_summary():
+def section_risk_summary(scope=None):
     rows = (
-        latest_predictions()
+        latest_predictions(scope)
         .select_related("student")
         .values("student__strand", "student__section", "student__grade_level")
         .annotate(
@@ -189,6 +434,10 @@ def section_risk_summary():
     )
     enriched = []
     for row in rows:
+        at_risk = row["high"] + row["moderate"]
+        row["at_risk_rate"] = (
+            round(at_risk / row["total"] * 100, 1) if row["total"] else 0
+        )
         row["high_rate"] = (
             round(row["high"] / row["total"] * 100, 1) if row["total"] else 0
         )
@@ -196,20 +445,317 @@ def section_risk_summary():
     return enriched
 
 
-def weakest_subjects(limit=5):
-    rows = (
-        AcademicRecord.objects.values("subject")
-        .annotate(avg_grade=Avg("grade"), student_count=Count("student", distinct=True))
-        .order_by("avg_grade")[:limit]
-    )
+def subject_risk_rows(scope=None):
+    """Risk breakdown per subject.
+
+    Each student gets one final level per subject: the prediction attached to
+    their most recent graded term in that subject. "At risk" means HIGH or
+    MODERATE, consistent with the at-risk rate used for strands and sections.
+    """
+    latest_by_key = {
+        (row["student_id"], row["school_year"], row["term"]): row["risk_level"]
+        for row in latest_predictions_by_term(scope).values(
+            "student_id", "school_year", "term", "risk_level"
+        )
+    }
+
+    records = AcademicRecord.objects.all()
+    if scope is not None:
+        records = records.filter(student_id__in=scope.values("pk"))
+
+    buckets = {}
+    # Track the latest graded term so one student is never counted in two
+    # risk bands for the same subject.
+    final_levels = {}
+    for row in records.order_by("school_year", "term", "id").values(
+        "id", "subject", "student_id", "school_year", "term", "grade"
+    ):
+        bucket = buckets.setdefault(
+            row["subject"],
+            {"students": set(), "grades": []},
+        )
+        bucket["students"].add(row["student_id"])
+        bucket["grades"].append(float(row["grade"]))
+
+        level = latest_by_key.get(
+            (row["student_id"], row["school_year"], row["term"])
+        )
+        if not level:
+            continue
+        key = (row["subject"], row["student_id"])
+        order = (row["school_year"] or "", row["term"] or "", row["id"] or 0)
+        if key not in final_levels or order > final_levels[key][0]:
+            final_levels[key] = (order, level)
+
+    levels_by_subject = {}
+    for (subject, student_id), (_, level) in final_levels.items():
+        levels_by_subject.setdefault(subject, {})[student_id] = level
+
+    rows = []
+    for subject, bucket in buckets.items():
+        levels = levels_by_subject.get(subject, {})
+        high = {sid for sid, level in levels.items() if level == "HIGH"}
+        moderate = {sid for sid, level in levels.items() if level == "MODERATE"}
+        low = {sid for sid, level in levels.items() if level == "LOW"}
+        at_risk = high | moderate
+        student_count = len(bucket["students"])
+        at_risk_count = len(at_risk)
+        rows.append(
+            {
+                "subject": subject,
+                "student_count": student_count,
+                "at_risk_count": at_risk_count,
+                "high_count": len(high),
+                "moderate_count": len(moderate),
+                "low_count": len(low),
+                "avg_grade": round(
+                    sum(bucket["grades"]) / len(bucket["grades"]), 2
+                ),
+                "at_risk_rate": round(at_risk_count / student_count * 100, 1)
+                if student_count
+                else 0.0,
+                "levels_by_student": levels,
+            }
+        )
     return rows
 
 
-def intervention_effectiveness():
+def weakest_subjects(limit=5, scope=None):
+    """Subjects ordered by the number of students at risk (HIGH + MODERATE)."""
+    rows = subject_risk_rows(scope)
+    rows.sort(
+        key=lambda row: (
+            -row["at_risk_count"],
+            -row["high_count"],
+            row["avg_grade"],
+            row["subject"],
+        )
+    )
+    return rows[:limit]
+
+
+def teacher_subject_rows(user, scope=None):
+    """Subjects linked to a teacher, with the evidence available today.
+
+    RISE has no dedicated teaching-load table yet, so this combines the two
+    signals that identify a teacher's subjects: activities they created and
+    grade records for students assigned to them. Rows with their own
+    activities are listed first; grade-only rows are marked ``has_grades`` so
+    the UI can describe them honestly.
+    """
+    rows = {}
+    for subject_row in subject_risk_rows(scope):
+        rows[subject_row["subject"]] = {
+            **subject_row,
+            "activity_count": 0,
+            "sections": [],
+            "has_grades": True,
+        }
+
+    activities = ClassActivity.objects.filter(created_by=user)
+    activity_totals = (
+        activities.values("subject")
+        .annotate(activity_count=Count("id"))
+        .order_by("subject")
+    )
+    for activity_row in activity_totals:
+        subject = activity_row["subject"]
+        entry = rows.setdefault(
+            subject,
+            {
+                "subject": subject,
+                "student_count": 0,
+                "at_risk_count": 0,
+                "high_count": 0,
+                "moderate_count": 0,
+                "low_count": 0,
+                "avg_grade": None,
+                "at_risk_rate": 0.0,
+                "levels_by_student": {},
+                "activity_count": 0,
+                "sections": [],
+                "has_grades": False,
+            },
+        )
+        entry["activity_count"] = activity_row["activity_count"]
+
+    section_rows = (
+        activities.order_by(
+            "subject", "school_year", "grade_level", "strand", "section"
+        )
+        .values("subject", "school_year", "grade_level", "strand", "section")
+        .distinct()
+    )
+    for section_row in section_rows:
+        entry = rows.get(section_row["subject"])
+        if entry is None:
+            continue
+        label = (
+            f"Grade {section_row['grade_level']} {section_row['strand']}"
+            f" · {section_row['section']}"
+        )
+        if label not in entry["sections"]:
+            entry["sections"].append(label)
+
+    result = list(rows.values())
+    result.sort(
+        key=lambda row: (
+            -row["activity_count"],
+            -row["at_risk_count"],
+            row["subject"].lower(),
+        )
+    )
+    return result
+
+
+def subject_overview(subject, scope=None):
+    """Detailed overview and intervention plan for one subject."""
+    wanted = next(
+        (row for row in subject_risk_rows(scope) if row["subject"] == subject),
+        None,
+    )
+    if wanted is None:
+        return None
+
+    latest = {
+        pred["student_id"]: pred
+        for pred in latest_predictions(scope).values(
+            "student_id", "risk_level", "risk_score", "school_year", "term"
+        )
+    }
+    records = AcademicRecord.objects.filter(subject=subject).select_related(
+        "student"
+    )
+    if scope is not None:
+        records = records.filter(student_id__in=scope.values("pk"))
+
+    grades_by_student = {}
+    for record in records.order_by("school_year", "term"):
+        grades_by_student.setdefault(record.student_id, []).append(
+            (record.student, float(record.grade))
+        )
+
+    students = []
+    for student_id, entries in grades_by_student.items():
+        student, grades = entries[0][0], [grade for _, grade in entries]
+        prediction = latest.get(student_id)
+        level = wanted["levels_by_student"].get(student_id)
+        students.append(
+            {
+                "student": student,
+                "prediction": prediction,
+                "risk_level": level,
+                "average_grade": round(sum(grades) / len(grades), 2),
+                "failing_grades": sum(1 for grade in grades if grade < 75),
+            }
+        )
+    students.sort(
+        key=lambda row: (
+            {"HIGH": 0, "MODERATE": 1, "LOW": 2, None: 3}.get(
+                row["risk_level"], 3
+            ),
+            row["average_grade"],
+            row["student"].last_name,
+        )
+    )
+
+    total = wanted["student_count"] or 1
+    risk_bars = [
+        {
+            "level": level,
+            "count": count,
+            "width": round(count / total * 100, 1),
+            "color": {
+                "LOW": "#2e9e5b",
+                "MODERATE": "#e6a023",
+                "HIGH": "#c0392b",
+            }[level],
+        }
+        for level, count in (
+            ("HIGH", wanted["high_count"]),
+            ("MODERATE", wanted["moderate_count"]),
+            ("LOW", wanted["low_count"]),
+        )
+    ]
+
+    return {
+        **wanted,
+        "students": students,
+        "risk_bars": risk_bars,
+        "failing_count": sum(1 for row in students if row["failing_grades"]),
+        "intervention_plan": subject_intervention_plan(wanted),
+        "interpretation": subject_interpretation(wanted),
+    }
+
+
+def subject_intervention_plan(row):
+    """Concrete actions for the teacher/adviser handling this subject."""
+    actions = [
+        {
+            "title": "Reteach the lowest-scoring topics",
+            "detail": (
+                f"Start with the topics where students in {row['subject']} lost "
+                "the most marks. Use a short diagnostic, then reteach in small groups."
+            ),
+            "owner": "Subject teacher",
+            "when": "This week",
+        },
+        {
+            "title": "Weekly progress checks",
+            "detail": (
+                "Give a short exit ticket or quiz every week and record who is "
+                "still below the passing grade of 75."
+            ),
+            "owner": "Subject teacher",
+            "when": "Weekly",
+        },
+    ]
+    if row["high_count"]:
+        actions.append(
+            {
+                "title": "Prioritize HIGH-risk students",
+                "detail": (
+                    f"Meet individually with the {row['high_count']} HIGH-risk "
+                    "student(s), arrange academic tutoring, and inform their guardian."
+                ),
+                "owner": "Teacher + guidance/adviser",
+                "when": "Within 3 school days",
+            }
+        )
+    if row["moderate_count"]:
+        actions.append(
+            {
+                "title": "Support MODERATE-risk students",
+                "detail": (
+                    f"Place the {row['moderate_count']} MODERATE-risk student(s) in "
+                    "a support group with peer tutoring and close monitoring."
+                ),
+                "owner": "Subject teacher",
+                "when": "Within 1 week",
+            }
+        )
+    actions.append(
+        {
+            "title": "Review impact after the next prediction run",
+            "detail": (
+                "Compare the risk levels again after interventions. Escalate students "
+                "who remain HIGH risk to the guidance office."
+            ),
+            "owner": "Adviser / guidance",
+            "when": "After next prediction run",
+        }
+    )
+    return actions
+
+
+def intervention_effectiveness(scope=None, status=None):
     results = []
-    for intervention in Intervention.objects.select_related("student").order_by(
-        "start_date"
-    ):
+    interventions = Intervention.objects.select_related("student")
+    if scope is not None:
+        interventions = interventions.filter(student_id__in=scope.values("pk"))
+    if status:
+        interventions = interventions.filter(status=status)
+    for intervention in interventions.order_by("start_date"):
         boundary = timezone.make_aware(
             datetime.combine(intervention.start_date, time.min),
             timezone.get_current_timezone(),
@@ -238,6 +784,7 @@ def intervention_effectiveness():
                     "before_level": before.risk_level,
                     "after_level": after.risk_level,
                     "change": change,
+                    "change_amount": abs(change),
                     "improved": change < 0,
                 }
             )
@@ -322,6 +869,9 @@ def grade_trend_points(student):
 
 
 def current_school_year():
+    configured = get_setting("school_year", "")
+    if configured:
+        return configured
     year = RiskPrediction.objects.order_by("-predicted_at").values_list(
         "school_year", flat=True
     ).first()
@@ -330,6 +880,227 @@ def current_school_year():
             "school_year", flat=True
         ).first()
     return year or "2025-2026"
+
+
+def next_school_year(year=None):
+    """Return the school year after ``year`` (or the current one)."""
+    year = year or current_school_year()
+    try:
+        start = int(str(year).split("-")[0])
+    except (TypeError, ValueError):
+        start = 2025
+    return f"{start + 1}-{start + 2}"
+
+
+def teacher_today(user, scope):
+    """Return the teacher's actionable work for today and the next week."""
+    today = timezone.localdate()
+    week_end = today + timedelta(days=7)
+    activities = ClassActivity.objects.filter(
+        Q(created_by=user) | Q(submissions__student__in=scope)
+    ).distinct()
+
+    def summarize(activity):
+        roster_count = scope.filter(
+            Q(
+                grade_level=activity.grade_level,
+                strand=activity.strand,
+                section=activity.section,
+                school_year=activity.school_year,
+            )
+            | Q(activity_submissions__activity=activity)
+        ).distinct().count()
+        summary = summarize_submissions(
+            ActivitySubmission.objects.filter(activity=activity, student__in=scope)
+        )
+        missing = max(roster_count - summary["completed"] - summary["excused"], 0)
+        return {
+            "activity": activity,
+            "roster_count": roster_count,
+            "completed": summary["completed"],
+            "missing": missing,
+        }
+
+    due_today = [
+        summarize(activity)
+        for activity in activities.filter(due_date=today).order_by(
+            "subject", "title"
+        )
+    ]
+    overdue = [
+        summarize(activity)
+        for activity in activities.filter(
+            due_date__lt=today, due_date__gte=today - timedelta(days=30)
+        ).order_by("-due_date", "subject")[:20]
+    ]
+    overdue = [row for row in overdue if row["missing"]]
+    upcoming = [
+        summarize(activity)
+        for activity in activities.filter(
+            due_date__gt=today, due_date__lte=week_end
+        ).order_by("due_date", "subject")[:20]
+    ]
+
+    recorded = {
+        (row["student__grade_level"], row["student__strand"], row["student__section"])
+        for row in AttendanceRecord.objects.filter(
+            date=today, student__in=scope
+        ).values(
+            "student__grade_level", "student__strand", "student__section"
+        )
+    }
+    classes = list(
+        scope.filter(enrollment_status=Student.EnrollmentStatus.ENROLLED)
+        .values("grade_level", "strand", "section")
+        .annotate(total=Count("pk"))
+        .order_by("grade_level", "strand", "section")
+    )
+    attendance_gaps = [
+        row
+        for row in classes
+        if (row["grade_level"], row["strand"], row["section"]) not in recorded
+    ]
+
+    return {
+        "today": today,
+        "due_today": due_today[:6],
+        "due_today_count": len(due_today),
+        "due_today_missing": sum(row["missing"] for row in due_today),
+        "overdue": overdue[:6],
+        "overdue_count": len(overdue),
+        "overdue_missing": sum(row["missing"] for row in overdue),
+        "upcoming": upcoming[:6],
+        "upcoming_count": len(upcoming),
+        "attendance_gaps": attendance_gaps[:6],
+        "attendance_gap_count": len(attendance_gaps),
+    }
+
+
+def report_card_rows(student, school_year):
+    """Return quarter rows, subject rows, and the general average."""
+    terms = [value for value, _label in AcademicRecord.Term.choices]
+    records = student.academic_records.filter(school_year=school_year).order_by(
+        "subject", "term"
+    )
+    subjects = {}
+    for record in records:
+        row = subjects.setdefault(
+            record.subject,
+            {"subject": record.subject, "grades": {}},
+        )
+        row["grades"][record.term] = record.grade
+
+    subject_rows = []
+    finals = []
+    for subject in sorted(subjects):
+        row = subjects[subject]
+        values = [row["grades"].get(term) for term in terms]
+        present = [value for value in values if value is not None]
+        final = None
+        if present:
+            final = (sum(present) / len(present)).quantize(Decimal("0.01"))
+            finals.append(final)
+        subject_rows.append(
+            {
+                "subject": subject,
+                "q1": row["grades"].get("Q1"),
+                "q2": row["grades"].get("Q2"),
+                "q3": row["grades"].get("Q3"),
+                "q4": row["grades"].get("Q4"),
+                "final": final,
+                "passed": final is not None and final >= Decimal("75"),
+            }
+        )
+    general_average = None
+    if finals:
+        general_average = (sum(finals) / len(finals)).quantize(Decimal("0.01"))
+    return terms, subject_rows, general_average
+
+
+def summarize_attendance(records):
+    """Return status counts and an attendance rate for an AttendanceRecord queryset.
+
+    Present and late both count as attended. Excused absences stay visible in
+    the counts but are not treated as attendance.
+    """
+    counts = {value: 0 for value, _label in AttendanceRecord.Status.choices}
+    for row in records.values("status").annotate(count=Count("id")):
+        if row["status"] in counts:
+            counts[row["status"]] = row["count"]
+    total = sum(counts.values())
+    attended = counts[AttendanceRecord.Status.PRESENT] + counts[
+        AttendanceRecord.Status.LATE
+    ]
+    return {
+        "counts": counts,
+        "present": counts[AttendanceRecord.Status.PRESENT],
+        "absent": counts[AttendanceRecord.Status.ABSENT],
+        "late": counts[AttendanceRecord.Status.LATE],
+        "excused": counts[AttendanceRecord.Status.EXCUSED],
+        "total": total,
+        "rate": round(attended / total * 100, 1) if total else 0,
+    }
+
+
+def activity_grace_days(activity):
+    """Return the activity override, falling back to the school-wide setting."""
+    override = getattr(activity, "late_grace_days", None)
+    if override is not None:
+        return max(0, min(int(override), 30))
+    try:
+        return max(0, int(get_setting("late_grace_days", "0") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def automatic_submission_status(
+    activity,
+    *,
+    score=None,
+    received=False,
+    excused=False,
+    received_on=None,
+):
+    """Return the submission status implied by the activity deadline.
+
+    A score or a received tick means the work was turned in. Work first
+    recorded after the due date plus the configured grace period is late;
+    ungraded work on or before the deadline is submitted; blank work stays
+    missing. Excused is an explicit exception and always wins.
+    """
+    if excused:
+        return ActivitySubmission.Status.EXCUSED
+    if score is None and not received:
+        return ActivitySubmission.Status.MISSING
+    grace_days = activity_grace_days(activity)
+    deadline = activity.due_date + timedelta(days=grace_days)
+    received_on = received_on or timezone.localdate()
+    if received_on > deadline:
+        return ActivitySubmission.Status.LATE
+    if score is not None:
+        return ActivitySubmission.Status.GRADED
+    return ActivitySubmission.Status.SUBMITTED
+
+
+def summarize_submissions(submissions):
+    """Return completed/missing/status counts for an ActivitySubmission queryset."""
+    counts = {value: 0 for value, _label in ActivitySubmission.Status.choices}
+    for row in submissions.values("status").annotate(count=Count("id")):
+        if row["status"] in counts:
+            counts[row["status"]] = row["count"]
+    completed = sum(counts[value] for value in ActivitySubmission.COMPLETED_STATUSES)
+    total = sum(counts.values())
+    return {
+        "counts": counts,
+        "missing": counts[ActivitySubmission.Status.MISSING],
+        "submitted": counts[ActivitySubmission.Status.SUBMITTED],
+        "late": counts[ActivitySubmission.Status.LATE],
+        "graded": counts[ActivitySubmission.Status.GRADED],
+        "excused": counts[ActivitySubmission.Status.EXCUSED],
+        "completed": completed,
+        "total": total,
+        "rate": round(completed / total * 100, 1) if total else 0,
+    }
 
 
 def recommended_interventions(risk_level):

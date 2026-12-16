@@ -32,19 +32,10 @@
     {% else %}
         <p class="sub">Status: <span class="badge badge-high">No consent on record</span></p>
     {% endif %}
-    <button type="button" class="btn btn-secondary btn-small" onclick="document.getElementById('consent-form-{{ child.pk }}').hidden = !document.getElementById('consent-form-{{ child.pk }}').hidden">{% if consent and consent.is_consented %}Update consent{% else %}Give consent{% endif %}</button>
-    <form method="post" id="consent-form-{{ child.pk }}" class="form-card" style="margin-top:12px" {% if consent and consent.is_consented %}hidden{% endif %}>
+    <form method="post" id="consent-form-{{ child.pk }}" class="form-card" style="margin-top:12px">
         {% csrf_token %}
         <input type="hidden" name="student" value="{{ child.pk }}">
-        {% if selected_student == child.pk|stringformat:'s' %}
-            {{ form.as_p }}
-        {% endif %}
-        {% if not selected_student or selected_student != child.pk|stringformat:'s' %}
-            <p>
-                <label><input type="checkbox" name="is_consented" checked> I consent to the school storing and processing this student&rsquo;s academic data for risk monitoring and intervention</label>
-                <textarea name="scope" rows="3" placeholder="Optional scope / details of consent"></textarea>
-            </p>
-        {% endif %}
+        {{ child.consent_form.as_p }}
         <div class="actions">
             <button type="submit" class="btn">{% icon 'consent' size=15 %} Save consent</button>
         </div>

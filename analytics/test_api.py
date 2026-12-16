@@ -80,6 +80,7 @@ class Phase4ApiStudentsTests(TestCase):
             probability=0.55,
             model_version="1.0.0",
         )
+        self.staff.taught_students.add(self.student)
 
     def test_students_list_shape(self):
         response = self.client.get(reverse("api:students-list"))
@@ -160,6 +161,7 @@ class Phase4ApiPredictionsTests(TestCase):
             probability=0.10,
             model_version="1.0.0",
         )
+        self.staff.taught_students.add(self.high_student, self.low_student)
 
     def test_risk_filter_returns_only_requested_level(self):
         response = self.client.get(reverse("api:predictions-list"), {"risk": "HIGH"})
@@ -222,6 +224,7 @@ class Phase4ApiSchoolSummaryTests(TestCase):
                 probability=prob,
                 model_version="1.0.0",
             )
+        self.staff.taught_students.add(self.high_student, self.low_student)
 
     def test_school_summary_risk_totals(self):
         response = self.client.get(reverse("api:school-summary"))
