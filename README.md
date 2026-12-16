@@ -38,6 +38,7 @@ The system runs on a Django + SQLite stack and performs machine-learning inferen
 | Database | SQLite |
 | Frontend | Django templates, HTML5, CSS3, JavaScript |
 | Reporting | CSV export, browser print / Save as PDF |
+| Deployment | Render (Gunicorn + WhiteNoise), `render.yaml` Blueprint |
 | Development | Git, GitHub, Visual Studio Code |
 | Quality Assurance | Django test runner, browser-based UI and overflow verification |
 | Security | Django authentication, role-based access control, CSRF protection, password hashing, local/on-premise inference |
@@ -45,6 +46,8 @@ The system runs on a Django + SQLite stack and performs machine-learning inferen
 ## Current Project Status
 
 **Status: Functional prototype — final testing and documentation in progress (December 2026).**
+
+A live demo is available at **https://rise-8ub3.onrender.com** (free Render instance; the first request after inactivity can take 30–60 seconds).
 
 Implemented and working:
 
@@ -125,7 +128,19 @@ python manage.py run_predictions
 python manage.py runserver
 ```
 
-Open https://rise-8ub3.onrender.com and sign in.
+Open http://127.0.0.1:8000 and sign in.
+
+---
+
+## Deployment (Render)
+
+RISE is deployed on Render at **https://rise-8ub3.onrender.com**. The repository
+contains a `render.yaml` Blueprint plus `build.sh` / `start.sh`, so Render can
+build and run the app without manual commands.
+
+See [`docs/DEPLOY.md`](docs/DEPLOY.md) for the full guide, including how to fix
+the common **"Render cannot connect to the repository"** error (GitHub App
+access for private org repos, or using a public Git URL).
 
 ---
 

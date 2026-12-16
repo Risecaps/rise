@@ -17,10 +17,8 @@ db.sqlite3-journal
 staticfiles/
 media/
 
-# ML artifacts
-*.pkl
-*.joblib
-ml_models/
+# ML artifacts are committed in this deploy copy so the app works immediately.
+# Retrain with: python manage.py train_model
 
 # Local safety backups
 backup/

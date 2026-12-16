@@ -81,6 +81,13 @@ if not SECRET_KEY:
 # Use '*' only for a trusted LAN demo.
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('RISE_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]').split(',') if h.strip()]
 
+# Render and Railway publish the generated public hostname as an env var.
+# Include it automatically so a fresh deployment works without hard-coding it.
+for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN'):
+    _host = os.getenv(_host_env, '').strip()
+    if _host and _host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_host)
+
 # HTTPS enforcement is opt-in per environment: set RISE_FORCE_HTTPS=1 in front
 # of a TLS terminator for any internet-facing deployment (required before go-live).
 FORCE_HTTPS = os.getenv('RISE_FORCE_HTTPS', '0').lower() in ('1', 'true', 'yes')
@@ -91,6 +98,18 @@ if FORCE_HTTPS:
     SECURE_HSTS_SECONDS = int(os.getenv('RISE_HSTS_SECONDS', '31536000'))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Comma-separated full origins, e.g. RISE_CSRF_TRUSTED_ORIGINS=https://rise.example.com
+# Needed when the app is served from a domain/proxy that differs from ALLOWED_HOSTS.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv('RISE_CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origin.strip()
+]
+for _url_env in ('RENDER_EXTERNAL_URL',):
+    _url = os.getenv(_url_env, '').strip()
+    if _url and _url not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_url)
 
 # Session hardening: 12-hour sliding expiry, JS-inaccessible cookie.
 SESSION_COOKIE_AGE = int(os.getenv('RISE_SESSION_AGE', str(12 * 60 * 60)))
@@ -139,6 +158,8 @@ REST_FRAMEWORK = {
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise serves collected static files in production (DEBUG=False).
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -186,9 +207,23 @@ WSGI_APPLICATION = 'rise.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # RISE_DB_PATH lets a container point SQLite at a persistent disk.
+        'NAME': os.getenv('RISE_DB_PATH', str(BASE_DIR / 'db.sqlite3')),
     }
 }
+
+# Optional managed PostgreSQL (Render, Railway, Neon, Supabase...) via
+# RISE_DATABASE_URL. Falls back to SQLite so local demos and single-container
+# deployments still work with zero configuration.
+_database_url = os.getenv('RISE_DATABASE_URL', '').strip()
+if _database_url:
+    import dj_database_url
+
+    DATABASES['default'] = dj_database_url.parse(
+        _database_url,
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
 
 
 # Password validation
@@ -227,6 +262,17 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+# collectstatic writes here; WhiteNoise serves it when DEBUG=False.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 
 # Email (password reset flow). With no SMTP credentials configured the console
